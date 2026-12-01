@@ -27,6 +27,8 @@ module Bskyrb
     IMAGE_EMBED_MAX_IMAGES = 4
     GALLERY_EMBED_MAX_ITEMS = 10
     IMAGE_UPLOAD_MAX_BYTES = 1950 * 1024
+    # Bluesky caps a link card thumbnail at 1,000,000 bytes, half the image limit.
+    EXTERNAL_THUMB_MAX_BYTES = 950 * 1024
     IMAGE_MAX_DIMENSION = 4000
     IMAGE_PROCESSING_TIMEOUT = 10
     IMAGE_MAGICK_RESOURCE_LIMITS = {
@@ -695,7 +697,7 @@ module Bskyrb
       return nil if og_image.nil? || og_image.strip.empty?
 
       image_uri = normalize_remote_uri(Addressable::URI.join(page_url.to_s, og_image.strip).normalize.to_s)
-      upload_metadata = download_and_upload_image_with_metadata(image_uri, client)
+      upload_metadata = download_and_upload_image_with_metadata(image_uri, client, max_bytes: EXTERNAL_THUMB_MAX_BYTES)
       upload_metadata && upload_metadata["image"]
     rescue => e
       Bskyrb.logger.warn("Skipping external embed thumbnail #{og_image.inspect} for #{page_url}: #{e.message}")
@@ -793,7 +795,7 @@ module Bskyrb
       upload_metadata && upload_metadata["image"]
     end
 
-    def download_and_upload_image_with_metadata(uri, client)
+    def download_and_upload_image_with_metadata(uri, client, max_bytes: IMAGE_UPLOAD_MAX_BYTES)
       tempfile = nil
       begin
         uri = normalize_remote_uri(uri)
@@ -803,7 +805,7 @@ module Bskyrb
           read_remote_body(response, REMOTE_IMAGE_MAX_BYTES, deadline) { |chunk| tempfile.write(chunk) }
           tempfile.flush
         end
-        upload_image_with_metadata(tempfile, client)
+        upload_image_with_metadata(tempfile, client, max_bytes: max_bytes)
       rescue => e
         Bskyrb.logger.error("Error downloading image: #{e.message}")
         nil
@@ -813,8 +815,8 @@ module Bskyrb
       end
     end
 
-    def upload_image_with_metadata(file, client)
-      image = upload_image(file, client)
+    def upload_image_with_metadata(file, client, max_bytes: IMAGE_UPLOAD_MAX_BYTES)
+      image = upload_image(file, client, max_bytes: max_bytes)
       return nil unless image
 
       {
@@ -823,12 +825,13 @@ module Bskyrb
       }
     end
 
-    def upload_image(file, client)
+    def upload_image(file, client, max_bytes: IMAGE_UPLOAD_MAX_BYTES)
       content_type = MiniMime.lookup_by_filename(file.path)&.content_type || "application/octet-stream"
 
-      # Bluesky image limits: 2MB per image and 4000x4000 pixels.
-      # Target slightly under the byte limit to leave a safety buffer.
-      max_size = IMAGE_UPLOAD_MAX_BYTES
+      # Bluesky image limits: 2MB per image (1MB for a link card thumbnail)
+      # and 4000x4000 pixels. Target slightly under the byte limit to leave a
+      # safety buffer.
+      max_size = max_bytes
       max_dimension = IMAGE_MAX_DIMENSION
       file_path = file.path
       compressed_file = nil
