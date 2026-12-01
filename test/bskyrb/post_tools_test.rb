@@ -66,7 +66,7 @@ module Bskyrb
       download_and_upload_image_with_metadata(uri, self)
     end
 
-    def upload_image_with_metadata(file, _client)
+    def upload_image_with_metadata(file, _client, **)
       @uploaded_path = file.path
       @uploaded_body = File.binread(file.path)
       {"image" => {"ref" => {"$link" => "fake-image"}}}
@@ -89,9 +89,12 @@ module Bskyrb
   end
 
   class ExternalEmbedTestHarness < PostToolsTestHarness
-    def upload_image_with_metadata(file, _client)
+    attr_reader :upload_max_bytes
+
+    def upload_image_with_metadata(file, _client, max_bytes: PostTools::IMAGE_UPLOAD_MAX_BYTES)
       raise Errno::ENOENT, file.path if fail_uploads
 
+      @upload_max_bytes = max_bytes
       @uploaded_images << File.binread(file.path)
       {
         "image" => {
@@ -195,6 +198,31 @@ module Bskyrb
       file.truncate(PostTools::IMAGE_UPLOAD_MAX_BYTES + 1)
       harness.define_singleton_method(:compress_image) { |*| nil }
       assert_nil harness.send(:upload_image, file, Object.new)
+    ensure
+      file&.close!
+    end
+
+    def test_compresses_an_image_to_the_given_byte_limit
+      file = Tempfile.new(["noise", ".png"])
+      # Random noise compresses badly: about 1.4MB, between the thumbnail and image limits.
+      skip "ImageMagick is not installed" unless system("magick", "-size", "700x700", "xc:", "-seed", "1",
+        "+noise", "Random", "-depth", "8", file.path, out: File::NULL, err: File::NULL)
+      assert_operator File.size(file.path), :>, PostTools::EXTERNAL_THUMB_MAX_BYTES
+      assert_operator File.size(file.path), :<, PostTools::IMAGE_UPLOAD_MAX_BYTES
+
+      uploaded_sizes = []
+      client = Object.new
+      client.define_singleton_method(:upload_blob) do |path, type|
+        uploaded_sizes << File.size(path)
+        {"blob" => {"ref" => "r", "mimeType" => type, "size" => File.size(path)}}
+      end
+      harness = PostToolsUploadHarness.new
+
+      harness.send(:upload_image, file, client)
+      harness.send(:upload_image, file, client, max_bytes: PostTools::EXTERNAL_THUMB_MAX_BYTES)
+
+      assert_equal File.size(file.path), uploaded_sizes.first
+      assert_operator uploaded_sizes.last, :<=, PostTools::EXTERNAL_THUMB_MAX_BYTES
     ensure
       file&.close!
     end
@@ -909,6 +937,16 @@ module Bskyrb
       assert embed["external"]["thumb"]
     end
 
+    def test_uploads_the_thumbnail_under_the_link_card_size_limit
+      stub_page("https://example.com/post", "https://cdn.example.com/pic.jpg")
+      stub_image("https://cdn.example.com/pic.jpg")
+
+      with_dns { @harness.create_test_external_embed("https://example.com/post") }
+
+      assert_equal PostTools::EXTERNAL_THUMB_MAX_BYTES, @harness.upload_max_bytes
+      assert_operator PostTools::EXTERNAL_THUMB_MAX_BYTES, :<, 1_000_000
+    end
+
     def test_keeps_absolute_og_image_as_is
       stub_page("https://example.com/post", "https://cdn.example.com/pic.jpg")
       stub_image("https://cdn.example.com/pic.jpg")
@@ -1270,7 +1308,7 @@ module Bskyrb
         ["93.184.216.34"]
       end
 
-      def upload_image_with_metadata(file, _client)
+      def upload_image_with_metadata(file, _client, **)
         @uploaded << {extname: File.extname(file.path), bytes: File.binread(file.path)}
         {"image" => {"$type" => "blob"}, "aspectRatio" => {"width" => 1, "height" => 1}}
       end
