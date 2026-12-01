@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Link card thumbnails are compressed to fit Bluesky's 1MB thumbnail limit. They were compressed only to the 2MB image limit, so a thumbnail between 1MB and 2MB failed the whole post with `blob too big`
+
 - **Breaking:** PDS URLs are now validated as bare HTTPS origins (no userinfo, path, query, or fragment) by `ATProto::Credentials`, `ATProto::Session`, and `Bskyrb::PostRecord`. Cleartext `http://` is accepted only for `localhost`, `127.0.0.1`, and `[::1]` (local development PDS)
 - **Breaking:** Link previews (`embed_url:`) and remote images are fetched only from public addresses. A link whose host (or any redirect target) resolves to a loopback, private, link-local, reserved, or cloud metadata address raises `Bskyrb::PostTools::BlockedRemoteAddressError`, and the post is not created. A remote image at such an address is skipped.
 - **Breaking:** `http_proxy` and `https_proxy` are now ignored for link-preview and remote-image fetches. Set `Bskyrb.remote_fetch_proxy` to use a proxy.
