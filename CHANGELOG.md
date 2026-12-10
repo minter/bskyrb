@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Replying to a reply no longer fetches the thread root from the AppView. The root is taken from the parent record's `reply.root` (uri and cid), so replying to a post that was just created no longer fails while the AppView is still indexing it. The fetch remains as a fallback when the root ref has no cid
+
 - Link card thumbnails are compressed to fit Bluesky's 1MB thumbnail limit. They were compressed only to the 2MB image limit, so a thumbnail between 1MB and 2MB failed the whole post with `blob too big`
 
 - **Breaking:** PDS URLs are now validated as bare HTTPS origins (no userinfo, path, query, or fragment) by `ATProto::Credentials`, `ATProto::Session`, and `Bskyrb::PostRecord`. Cleartext `http://` is accepted only for `localhost`, `127.0.0.1`, and `[::1]` (local development PDS)

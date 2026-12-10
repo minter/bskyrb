@@ -348,11 +348,21 @@ module Bskyrb
       {"$type" => "app.bsky.embed.recordWithMedia", "record" => record, "media" => media}
     end
 
+    # The thread root a reply points at, as an object with uri and cid.
+    ReplyRoot = Struct.new(:uri, :cid)
+
+    # A reply's record already holds its thread root as a strong ref (uri and
+    # cid), which is all a new reply needs. Use it instead of fetching the root
+    # from the AppView, which can lag behind a post that was just created. The
+    # fetch is only a fallback for a record without a complete root ref.
     def find_root_post(post)
       return post unless post.record.respond_to?(:[]) && post.record["reply"]
 
-      root_uri = post.record["reply"]["root"]["uri"]
-      root = get_post_by_url(root_uri)
+      root_ref = post.record["reply"]["root"]
+      root_ref = {} unless root_ref.respond_to?(:[])
+      return ReplyRoot.new(root_ref["uri"], root_ref["cid"]) if root_ref["uri"] && root_ref["cid"]
+
+      root = get_post_by_url(root_ref["uri"])
       raise "Failed to fetch root post for reply thread" if root.nil?
       root
     end
