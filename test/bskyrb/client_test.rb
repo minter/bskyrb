@@ -823,6 +823,43 @@ module Bskyrb
       assert_match(/Failed to fetch the post to reply to/, error.message)
     end
 
+    def test_reply_to_a_reply_takes_the_root_from_its_record_without_fetching
+      session = create_session
+      root = {"uri" => "at://did:plc:testuser123/app.bsky.feed.post/root789", "cid" => "bafyroot"}
+      parent = Struct.new(:uri, :cid, :record).new(
+        "at://did:plc:testuser123/app.bsky.feed.post/reply456", "bafyreply", {"reply" => {"root" => root, "parent" => root}}
+      )
+      captured = nil
+      create_stub = stub_request(:post, "https://bsky.social/xrpc/com.atproto.repo.createRecord")
+        .with { |request| captured = JSON.parse(request.body).dig("record", "reply") }
+        .to_return(status: 200, body: '{"uri": "at://test"}', headers: {"Content-Type" => "application/json"})
+
+      Client.new(session).create_post_or_reply("Reply to reply", reply_to: parent)
+
+      assert_requested create_stub
+      assert_not_requested :get, /app.bsky.feed.getPostThread/
+      assert_equal({
+        "parent" => {"uri" => "at://did:plc:testuser123/app.bsky.feed.post/reply456", "cid" => "bafyreply"},
+        "root" => root
+      }, captured)
+    end
+
+    def test_reply_to_a_top_level_post_uses_it_as_the_root
+      session = create_session
+      parent = Struct.new(:uri, :cid, :record).new("at://did:plc:testuser123/app.bsky.feed.post/top1", "bafytop", {})
+      captured = nil
+      stub_request(:post, "https://bsky.social/xrpc/com.atproto.repo.createRecord")
+        .with { |request| captured = JSON.parse(request.body).dig("record", "reply") }
+        .to_return(status: 200, body: '{"uri": "at://test"}', headers: {"Content-Type" => "application/json"})
+
+      Client.new(session).create_post_or_reply("Reply", reply_to: parent)
+
+      assert_not_requested :get, /app.bsky.feed.getPostThread/
+      ref = {"uri" => "at://did:plc:testuser123/app.bsky.feed.post/top1", "cid" => "bafytop"}
+      assert_equal({"parent" => ref, "root" => ref}, captured)
+    end
+
+    # A root ref without a cid falls back to fetching the root.
     def test_find_root_post_raises_when_root_fetch_fails
       session = create_session
 
@@ -843,7 +880,7 @@ module Bskyrb
                     "record" => {
                       "text" => "a reply",
                       "reply" => {
-                        "root" => {"uri" => "at://did:plc:testuser123/app.bsky.feed.post/root789", "cid" => "bafyroot"},
+                        "root" => {"uri" => "at://did:plc:testuser123/app.bsky.feed.post/root789"},
                         "parent" => {"uri" => "at://did:plc:testuser123/app.bsky.feed.post/root789", "cid" => "bafyroot"}
                       }
                     },
